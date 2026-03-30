@@ -1,0 +1,272 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// Multi-tenant User model (Vendors)
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  password      String
+  name          String?
+  phone         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  store         Store?
+  sessions      Session[]
+  accounts      Account[]
+  
+  @@map("users")
+}
+
+// OAuth Account model for Google Sign-in
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+// Session model for NextAuth
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("sessions")
+}
+
+// Vendor Store model (One per user/vendor)
+model Store {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  name        String
+  slug        String   @unique
+  description String?  @db.Text
+  logo        String?
+  phone       String?
+  email       String?
+  bankName    String?
+  accountNumber String?
+  accountName String?
+  customDomain String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products    Product[]
+  orders      Order[]
+  customers   Customer[]
+  discountCodes DiscountCode[]
+  
+  @@index([slug])
+  @@index([userId])
+  @@map("stores")
+}
+
+// Product model (Multi-tenant via storeId)
+model Product {
+  id          String   @id @default(cuid())
+  storeId     String
+  name        String
+  description String?  @db.Text
+  price       Float
+  stock       Int      @default(0)
+  images      String[] @default([])
+  categoryId  String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  store       Store      @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  category    Category?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  orderItems  OrderItem[]
+  
+  @@index([storeId])
+  @@index([categoryId])
+  @@map("products")
+}
+
+// Category model
+model Category {
+  id        String    @id @default(cuid())
+  name      String
+  slug      String    @unique
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  
+  // Relations
+  products  Product[]
+  
+  @@map("categories")
+}
+
+// Customer model (Multi-tenant via storeId)
+model Customer {
+  id        String   @id @default(cuid())
+  storeId   String
+  name      String
+  email     String?
+  phone     String
+  address   String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  // Relations
+  store     Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orders    Order[]
+  
+  @@index([storeId])
+  @@index([phone, storeId])
+  @@map("customers")
+}
+
+// Order model (Multi-tenant via storeId)
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique
+  storeId         String
+  customerId      String
+  status          OrderStatus @default(PENDING)
+  total           Float
+  paymentProof    String?
+  customerNotes   String?     @db.Text
+  vendorNotes     String?     @db.Text
+  discountCodeId  String?
+  discountAmount  Float       @default(0)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  
+  // Relations
+  store           Store        @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  customer        Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orderItems      OrderItem[]
+  discountCode    DiscountCode? @relation(fields: [discountCodeId], references: [id], onDelete: SetNull)
+  
+  @@index([storeId])
+  @@index([customerId])
+  @@index([orderNumber])
+  @@index([status])
+  @@map("orders")
+}
+
+// Order Items (Line items for each order)
+model OrderItem {
+  id         String   @id @default(cuid())
+  orderId    String
+  productId  String
+  quantity   Int
+  price      Float
+  createdAt  DateTime @default(now())
+  
+  // Relations
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+// Order status enum
+enum OrderStatus {
+  PENDING
+  PAID
+  SHIPPED
+  COMPLETED
+  CANCELLED
+}
+
+// Discount Code model (Multi-tenant via storeId)
+model DiscountCode {
+  id          String   @id @default(cuid())
+  storeId     String
+  code        String
+  type        DiscountType
+  value       Float
+  minPurchase Float?
+  maxUses     Int?
+  usedCount   Int      @default(0)
+  expiresAt   DateTime?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  store       Store    @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orders      Order[]
+  
+  @@unique([storeId, code])
+  @@index([storeId])
+  @@map("discount_codes")
+}
+
+// Discount type enum
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+// Subscription model for billing
+model Subscription {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  plan               SubscriptionPlan
+  status             SubscriptionStatus @default(TRIAL)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  trialEndsAt        DateTime?
+  paystackCustomerId String?
+  paystackPlanId     String?
+  cancelAtPeriodEnd  Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  
+  @@index([userId])
+  @@map("subscriptions")
+}
+
+// Subscription plans enum
+enum SubscriptionPlan {
+  FREE
+  BASIC
+  PREMIUM
+}
+
+// Subscription status enum
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
